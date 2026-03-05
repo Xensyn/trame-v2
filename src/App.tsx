@@ -32,6 +32,7 @@ function isTauri(): boolean {
 export default function App() {
   const [vaultReady, setVaultReady] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [vaultError, setVaultError] = useState<string | null>(null)
 
   // Au montage : verifier si un vault est deja configure
   useEffect(() => {
@@ -68,6 +69,7 @@ export default function App() {
   // Callback quand l'utilisateur choisit un vault
   const handleVaultSelected = useCallback(async (path: string) => {
     setLoading(true)
+    setVaultError(null)
     try {
       await initVault(path)
       setVaultPath(path)
@@ -76,7 +78,9 @@ export default function App() {
       await useLayoutStore.getState().load()
       setVaultReady(true)
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
       console.error('[TRAME] Erreur initialisation vault:', err)
+      setVaultError(`Erreur : ${msg}`)
     }
     setLoading(false)
   }, [])
@@ -86,7 +90,7 @@ export default function App() {
   }
 
   if (!vaultReady) {
-    return <VaultSelector onVaultSelected={handleVaultSelected} />
+    return <VaultSelector onVaultSelected={handleVaultSelected} externalError={vaultError} />
   }
 
   return <AppShell />
@@ -134,8 +138,12 @@ function LoadingScreen() {
 
 // === Ecran de selection de vault ===
 
-function VaultSelector({ onVaultSelected }: { onVaultSelected: (path: string) => void }) {
+function VaultSelector({ onVaultSelected, externalError }: {
+  onVaultSelected: (path: string) => void
+  externalError?: string | null
+}) {
   const [error, setError] = useState<string | null>(null)
+  const displayError = externalError || error
 
   const handleOpenExisting = useCallback(async () => {
     setError(null)
@@ -225,7 +233,7 @@ function VaultSelector({ onVaultSelected }: { onVaultSelected: (path: string) =>
         </div>
 
         {/* Erreur */}
-        {error && (
+        {displayError && (
           <div style={{
             padding: '10px 16px',
             borderRadius: 'var(--radius-md)',
@@ -234,7 +242,7 @@ function VaultSelector({ onVaultSelected }: { onVaultSelected: (path: string) =>
             fontSize: 13,
             textAlign: 'center',
           }}>
-            {error}
+            {displayError}
           </div>
         )}
 

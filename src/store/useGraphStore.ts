@@ -11,7 +11,11 @@ import { v4 as uuidv4 } from 'uuid'
 import type { Block, Arrow, PropertyMap, QueryFilter } from '@/types/block'
 import { P, getType } from '@/types/block'
 import { executeQuery } from '@/lib/query'
-import { saveGraph, loadGraph, createDebouncedSaver } from '@/lib/storage'
+import {
+  saveGraph, loadGraph, createDebouncedSaver,
+  saveBlock, deleteBlockFile, saveArrows, saveGraphToLocalStorage,
+  getVaultPath,
+} from '@/lib/storage'
 
 // === Types internes ===
 
@@ -105,10 +109,30 @@ function rebuildIndexes(blocks: Record<string, Block>, arrows: Record<string, Ar
   }
 }
 
-// === Saver debouncee ===
+// === Savers debounces ===
 
+// Sauvegarde complete (fallback localStorage ou bulk)
 const debouncedSave = createDebouncedSaver<{ blocks: Record<string, Block>; arrows: Record<string, Arrow> }>(
-  (data) => saveGraph(data)
+  async (data) => {
+    if (!getVaultPath()) {
+      // Mode web : fallback localStorage
+      saveGraphToLocalStorage(data)
+    } else {
+      await saveGraph(data)
+    }
+  }
+)
+
+// Sauvegarde incrementale d'un seul bloc (Tauri)
+const debouncedBlockSave = createDebouncedSaver<Block>(
+  (block) => saveBlock(block),
+  200
+)
+
+// Sauvegarde des arrows (debouncee)
+const debouncedArrowsSave = createDebouncedSaver<Record<string, Arrow>>(
+  (arrows) => saveArrows(arrows),
+  300
 )
 
 // === Le Store ===
@@ -146,7 +170,12 @@ export const useGraphStore = create<GraphStore>()(
       set(state => {
         const newBlocks = { ...state.blocks, [id]: block }
         const indexes = rebuildIndexes(newBlocks, state.arrows)
-        debouncedSave({ blocks: newBlocks, arrows: state.arrows })
+        // Sauvegarde incrementale : juste ce bloc
+        if (getVaultPath()) {
+          debouncedBlockSave(block)
+        } else {
+          debouncedSave({ blocks: newBlocks, arrows: state.arrows })
+        }
         return { blocks: newBlocks, ...indexes }
       })
 
@@ -166,7 +195,11 @@ export const useGraphStore = create<GraphStore>()(
 
         const newBlocks = { ...state.blocks, [id]: updated }
         const indexes = rebuildIndexes(newBlocks, state.arrows)
-        debouncedSave({ blocks: newBlocks, arrows: state.arrows })
+        if (getVaultPath()) {
+          debouncedBlockSave(updated)
+        } else {
+          debouncedSave({ blocks: newBlocks, arrows: state.arrows })
+        }
         return { blocks: newBlocks, ...indexes }
       })
     },
@@ -184,12 +217,21 @@ export const useGraphStore = create<GraphStore>()(
 
         const newBlocks = { ...state.blocks, [id]: updated }
         const indexes = rebuildIndexes(newBlocks, state.arrows)
-        debouncedSave({ blocks: newBlocks, arrows: state.arrows })
+        if (getVaultPath()) {
+          debouncedBlockSave(updated)
+        } else {
+          debouncedSave({ blocks: newBlocks, arrows: state.arrows })
+        }
         return { blocks: newBlocks, ...indexes }
       })
     },
 
     deleteBlock(id) {
+      // Supprimer le fichier sur disque
+      if (getVaultPath()) {
+        deleteBlockFile(id).catch(err => console.warn('[TRAME] Erreur suppression fichier:', err))
+      }
+
       set(state => {
         const { [id]: _, ...remainingBlocks } = state.blocks
 
@@ -206,7 +248,11 @@ export const useGraphStore = create<GraphStore>()(
         }
 
         const indexes = rebuildIndexes(remainingBlocks, remainingArrows)
-        debouncedSave({ blocks: remainingBlocks, arrows: remainingArrows })
+        if (getVaultPath()) {
+          debouncedArrowsSave(remainingArrows)
+        } else {
+          debouncedSave({ blocks: remainingBlocks, arrows: remainingArrows })
+        }
         return { blocks: remainingBlocks, arrows: remainingArrows, ...indexes }
       })
     },
@@ -262,7 +308,11 @@ export const useGraphStore = create<GraphStore>()(
 
         const newArrows = { ...state.arrows, [id]: arrow }
         const indexes = rebuildIndexes(state.blocks, newArrows)
-        debouncedSave({ blocks: state.blocks, arrows: newArrows })
+        if (getVaultPath()) {
+          debouncedArrowsSave(newArrows)
+        } else {
+          debouncedSave({ blocks: state.blocks, arrows: newArrows })
+        }
         return { arrows: newArrows, ...indexes }
       })
 
@@ -282,7 +332,11 @@ export const useGraphStore = create<GraphStore>()(
 
         const newArrows = { ...state.arrows, [id]: updated }
         const indexes = rebuildIndexes(state.blocks, newArrows)
-        debouncedSave({ blocks: state.blocks, arrows: newArrows })
+        if (getVaultPath()) {
+          debouncedArrowsSave(newArrows)
+        } else {
+          debouncedSave({ blocks: state.blocks, arrows: newArrows })
+        }
         return { arrows: newArrows, ...indexes }
       })
     },
@@ -291,7 +345,11 @@ export const useGraphStore = create<GraphStore>()(
       set(state => {
         const { [id]: _, ...remainingArrows } = state.arrows
         const indexes = rebuildIndexes(state.blocks, remainingArrows)
-        debouncedSave({ blocks: state.blocks, arrows: remainingArrows })
+        if (getVaultPath()) {
+          debouncedArrowsSave(remainingArrows)
+        } else {
+          debouncedSave({ blocks: state.blocks, arrows: remainingArrows })
+        }
         return { arrows: remainingArrows, ...indexes }
       })
     },

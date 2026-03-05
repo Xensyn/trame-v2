@@ -24,6 +24,7 @@
   --text-secondary: #9898b8;
   --text-muted: #5a5a80;
   --text-accent: #8b8bff;
+  --accent-primary: #6366f1;
 
   --border-subtle: #ffffff0a;
   --border-normal: #ffffff15;
@@ -85,6 +86,7 @@
   --text-secondary: #555580;
   --text-muted: #8888a8;
   --text-accent: #5b5bdd;
+  --accent-primary: #4f46e5;
 
   --border-subtle: #00000008;
   --border-normal: #00000012;
@@ -307,4 +309,9 @@ a:hover {
 @keyframes slideDown {
   from { opacity: 0; transform: translateY(-8px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }

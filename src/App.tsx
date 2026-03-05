@@ -1,12 +1,13 @@
 // ============================================================
 // TRAME v2 — App Shell
-// Toolbar + Sidebar + Zone principale
+// Ecran de selection de vault → Toolbar + Sidebar + Zone principale
 // ============================================================
 
 import { useEffect, useState, useCallback, useRef } from 'react'
 import {
   Menu, X, Plus, Sun, Moon, ChevronLeft, ChevronRight,
   FileText, CheckSquare, Zap, Tag, Map, Square,
+  FolderOpen, FolderPlus,
 } from 'lucide-react'
 import { useGraphStore } from '@/store/useGraphStore'
 import { useUIStore } from '@/store/useUIStore'
@@ -14,18 +15,298 @@ import { useLayoutStore } from '@/store/useLayoutStore'
 import { useIsMobile } from '@/hooks/useIsMobile'
 import { P, getTitle, getType, isArchived, isPinned } from '@/types/block'
 import { QUICK_TEMPLATES, getBlockColor } from '@/lib/blockHelpers'
+import {
+  getVaultPath, getSavedVaultPath, setVaultPath,
+  selectVaultFolder, initVault,
+} from '@/lib/storage'
 import type { Block } from '@/types/block'
 
-export default function App() {
-  const isMobile = useIsMobile()
+// === Detection Tauri ===
 
-  // Charger les donnees au montage
+function isTauri(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+}
+
+// === App Root ===
+
+export default function App() {
+  const [vaultReady, setVaultReady] = useState(false)
+  const [loading, setLoading] = useState(true)
+
+  // Au montage : verifier si un vault est deja configure
   useEffect(() => {
-    Promise.all([
-      useGraphStore.getState().load(),
-      useLayoutStore.getState().load(),
-    ]).catch(err => console.error('[TRAME] Erreur chargement:', err))
+    async function checkVault() {
+      if (!isTauri()) {
+        // Mode web : pas de vault, utiliser localStorage directement
+        setVaultReady(true)
+        setLoading(false)
+        // Charger depuis localStorage
+        await useGraphStore.getState().load()
+        await useLayoutStore.getState().load()
+        return
+      }
+
+      // Mode Tauri : verifier le vault sauvegarde
+      const savedPath = getSavedVaultPath()
+      if (savedPath) {
+        try {
+          await initVault(savedPath)
+          setVaultPath(savedPath)
+          setVaultReady(true)
+          // Charger les donnees du vault
+          await useGraphStore.getState().load()
+          await useLayoutStore.getState().load()
+        } catch (err) {
+          console.warn('[TRAME] Vault sauvegarde invalide, demander nouveau choix:', err)
+        }
+      }
+      setLoading(false)
+    }
+    checkVault()
   }, [])
+
+  // Callback quand l'utilisateur choisit un vault
+  const handleVaultSelected = useCallback(async (path: string) => {
+    setLoading(true)
+    try {
+      await initVault(path)
+      setVaultPath(path)
+      // Charger les donnees
+      await useGraphStore.getState().load()
+      await useLayoutStore.getState().load()
+      setVaultReady(true)
+    } catch (err) {
+      console.error('[TRAME] Erreur initialisation vault:', err)
+    }
+    setLoading(false)
+  }, [])
+
+  if (loading) {
+    return <LoadingScreen />
+  }
+
+  if (!vaultReady) {
+    return <VaultSelector onVaultSelected={handleVaultSelected} />
+  }
+
+  return <AppShell />
+}
+
+// === Ecran de chargement ===
+
+function LoadingScreen() {
+  return (
+    <div style={{
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      height: '100vh',
+      background: 'var(--bg-primary)',
+      color: 'var(--text-secondary)',
+      fontFamily: 'system-ui, sans-serif',
+    }}>
+      <div style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 16,
+      }}>
+        <div style={{
+          fontSize: 24,
+          fontWeight: 700,
+          letterSpacing: '0.1em',
+          color: 'var(--text-primary)',
+        }}>
+          TRAME
+        </div>
+        <div style={{
+          width: 32,
+          height: 32,
+          border: '3px solid var(--border-subtle)',
+          borderTopColor: 'var(--accent-primary)',
+          borderRadius: '50%',
+          animation: 'spin 800ms linear infinite',
+        }} />
+      </div>
+    </div>
+  )
+}
+
+// === Ecran de selection de vault ===
+
+function VaultSelector({ onVaultSelected }: { onVaultSelected: (path: string) => void }) {
+  const [error, setError] = useState<string | null>(null)
+
+  const handleOpenExisting = useCallback(async () => {
+    setError(null)
+    try {
+      const path = await selectVaultFolder()
+      if (path) {
+        onVaultSelected(path)
+      }
+    } catch (err) {
+      setError('Impossible de selectionner le dossier.')
+      console.error(err)
+    }
+  }, [onVaultSelected])
+
+  const handleCreateNew = useCallback(async () => {
+    setError(null)
+    try {
+      const path = await selectVaultFolder()
+      if (path) {
+        onVaultSelected(path)
+      }
+    } catch (err) {
+      setError('Impossible de creer le vault.')
+      console.error(err)
+    }
+  }, [onVaultSelected])
+
+  return (
+    <div style={{
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      height: '100vh',
+      background: 'var(--bg-primary)',
+      fontFamily: 'system-ui, sans-serif',
+    }}>
+      <div style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 32,
+        maxWidth: 420,
+        padding: '0 24px',
+      }}>
+        {/* Logo */}
+        <div style={{ textAlign: 'center' }}>
+          <div style={{
+            fontSize: 36,
+            fontWeight: 800,
+            letterSpacing: '0.15em',
+            color: 'var(--text-primary)',
+            marginBottom: 8,
+          }}>
+            TRAME
+          </div>
+          <div style={{
+            fontSize: 14,
+            color: 'var(--text-muted)',
+            lineHeight: 1.5,
+          }}>
+            Choisissez un dossier pour votre vault.
+            <br />
+            Vos blocs seront stockes en fichiers Markdown.
+          </div>
+        </div>
+
+        {/* Actions */}
+        <div style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+          width: '100%',
+        }}>
+          <VaultButton
+            icon={<FolderOpen size={20} />}
+            label="Ouvrir un vault existant"
+            description="Selectionner un dossier contenant deja des blocs"
+            onClick={handleOpenExisting}
+          />
+          <VaultButton
+            icon={<FolderPlus size={20} />}
+            label="Creer un nouveau vault"
+            description="Choisir un dossier vide pour commencer"
+            onClick={handleCreateNew}
+            accent
+          />
+        </div>
+
+        {/* Erreur */}
+        {error && (
+          <div style={{
+            padding: '10px 16px',
+            borderRadius: 'var(--radius-md)',
+            background: 'rgba(255, 80, 80, 0.1)',
+            color: '#ff5050',
+            fontSize: 13,
+            textAlign: 'center',
+          }}>
+            {error}
+          </div>
+        )}
+
+        {/* Info */}
+        <div style={{
+          fontSize: 11,
+          color: 'var(--text-muted)',
+          textAlign: 'center',
+          lineHeight: 1.6,
+        }}>
+          Les donnees restent sur votre machine.
+          <br />
+          Aucun compte, aucun cloud.
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function VaultButton({ icon, label, description, onClick, accent }: {
+  icon: React.ReactNode
+  label: string
+  description: string
+  onClick: () => void
+  accent?: boolean
+}) {
+  const [hovered, setHovered] = useState(false)
+
+  return (
+    <button
+      onClick={onClick}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 16,
+        width: '100%',
+        padding: '16px 20px',
+        borderRadius: 'var(--radius-md)',
+        border: accent
+          ? '1px solid var(--accent-primary)'
+          : '1px solid var(--border-normal)',
+        background: hovered
+          ? accent ? 'rgba(99, 102, 241, 0.15)' : 'var(--bg-hover)'
+          : accent ? 'rgba(99, 102, 241, 0.08)' : 'var(--bg-secondary)',
+        color: 'var(--text-primary)',
+        cursor: 'pointer',
+        transition: 'all 150ms ease',
+        textAlign: 'left',
+      }}
+    >
+      <div style={{
+        color: accent ? 'var(--accent-primary)' : 'var(--text-secondary)',
+        display: 'flex',
+      }}>
+        {icon}
+      </div>
+      <div>
+        <div style={{ fontSize: 14, fontWeight: 600 }}>{label}</div>
+        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+          {description}
+        </div>
+      </div>
+    </button>
+  )
+}
+
+// === App Shell (apres selection du vault) ===
+
+function AppShell() {
+  const isMobile = useIsMobile()
 
   return (
     <div className="app-shell" style={{
@@ -56,6 +337,10 @@ function Toolbar({ isMobile }: { isMobile: boolean }) {
   const navigateBack = useUIStore(s => s.navigateBack)
   const navigateForward = useUIStore(s => s.navigateForward)
 
+  // Afficher le chemin du vault
+  const vaultPath = getVaultPath()
+  const vaultName = vaultPath ? vaultPath.split(/[/\\]/).pop() : null
+
   return (
     <div style={{
       height: 'var(--toolbar-height)',
@@ -76,16 +361,16 @@ function Toolbar({ isMobile }: { isMobile: boolean }) {
       {/* Navigation */}
       {!isMobile && (
         <>
-          <ToolbarButton onClick={navigateBack} disabled={!canGoBack} title="Retour (Alt+←)">
+          <ToolbarButton onClick={navigateBack} disabled={!canGoBack} title="Retour (Alt+gauche)">
             <ChevronLeft size={18} />
           </ToolbarButton>
-          <ToolbarButton onClick={navigateForward} disabled={!canGoForward} title="Avancer (Alt+→)">
+          <ToolbarButton onClick={navigateForward} disabled={!canGoForward} title="Avancer (Alt+droite)">
             <ChevronRight size={18} />
           </ToolbarButton>
         </>
       )}
 
-      {/* Titre */}
+      {/* Titre + vault */}
       <div style={{
         flex: 1,
         textAlign: 'center',
@@ -93,8 +378,24 @@ function Toolbar({ isMobile }: { isMobile: boolean }) {
         fontWeight: 600,
         color: 'var(--text-secondary)',
         letterSpacing: '0.05em',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
       }}>
-        TRAME v2
+        <span>TRAME</span>
+        {vaultName && (
+          <span style={{
+            fontSize: 11,
+            fontWeight: 400,
+            color: 'var(--text-muted)',
+            padding: '2px 8px',
+            borderRadius: 'var(--radius-sm)',
+            background: 'var(--bg-tertiary)',
+          }}>
+            {vaultName}
+          </span>
+        )}
       </div>
 
       {/* Bouton + (creation rapide) */}
@@ -409,7 +710,7 @@ function SidebarItem({ block, isActive, onClick }: {
       </div>
 
       {isPinned(block) && (
-        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>📌</span>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>pin</span>
       )}
     </button>
   )
@@ -558,7 +859,18 @@ function EmptyState() {
       gap: 16,
       color: 'var(--text-muted)',
     }}>
-      <div style={{ fontSize: 48, opacity: 0.3 }}>🔲</div>
+      <div style={{
+        width: 48,
+        height: 48,
+        borderRadius: 'var(--radius-md)',
+        border: '2px dashed var(--border-normal)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        opacity: 0.5,
+      }}>
+        <Square size={24} />
+      </div>
       <div style={{ fontSize: 16, fontWeight: 500 }}>Aucun bloc selectionne</div>
       <div style={{ fontSize: 13 }}>
         Cliquez sur <strong>+</strong> pour creer un bloc, ou selectionnez-en un dans la sidebar.
